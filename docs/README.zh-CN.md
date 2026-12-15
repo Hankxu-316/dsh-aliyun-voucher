@@ -1,6 +1,6 @@
 # 阿里云代金券余额（dsh-aliyun-voucher）
 
-[English](README.md) | 简体中文
+[English](../README.md) | 简体中文
 
 在 DSH 消息输入框下方的状态栏里显示阿里云**代金券**的剩余可用总额，点击金额可以查看每张代金券的余额、面值和到期时间，或直接在弹窗里配置查询所需的 AccessKey。
 

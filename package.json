@@ -1,6 +1,6 @@
 {
   "name": "dsh-aliyun-voucher",
-  "version": "0.3.0",
+  "version": "0.3.1",
   "description": "Shows the remaining balance of Alibaba Cloud vouchers below the DSH composer, with a dated 7-day usage chart from official daily bills, expiry reminders and in-app AccessKey setup.",
   "license": "MIT",
   "author": "Hankxu-316",
@@ -40,7 +40,6 @@
     "icon.svg",
     "cordis.patch.yml",
     "README.md",
-    "README.zh-CN.md",
     "LICENSE"
   ],
   "engines": {

@@ -1,6 +1,6 @@
 # Alibaba Cloud Voucher Balance for DeepSeek Harness
 
-[English](README.md) | [简体中文](README.zh-CN.md)
+English | [简体中文](https://github.com/Hankxu-316/dsh-aliyun-voucher/blob/main/docs/README.zh-CN.md)
 
 **dsh-aliyun-voucher** is a small [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness) (DSH) plugin that shows how much of your Alibaba Cloud voucher (代金券) is left without opening the billing console. A compact chip sits in the status bar below the message composer; click it to see each voucher's balance, face value, expiry date, today's usage and a dated 7-day usage chart, or to configure the AccessKey right inside DSH.
 
