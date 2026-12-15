@@ -17,8 +17,11 @@ git clone https://github.com/Hankxu-316/dsh-aliyun-voucher.git
 - 输入框下方的小胶囊：`阿里云代金券 · 剩余 ¥xxx.xx`，默认每 60 秒刷新一次，切回窗口时也会刷新；余额变少后无需打开控制台即可看到。
 - 点击胶囊打开明细弹窗：
   - 可用代金券总额与张数；
+  - **今日已用**金额（有新增时显示「今日新增」）；
+  - **近 7 天已用**柱状图：每天一根柱，今天高亮；
+  - **7 天内到期提醒**：胶囊上显示「即将到期」，弹窗里有汇总提示，每张即将到期的券带「N 天后到期」标签；
   - 每张可用代金券的描述、剩余余额、面值（与余额不同时显示）、到期日、适用产品；
-  - 上次更新时间、手动「刷新」按钮。
+  - 相对更新时间（如「2 分钟前」）与下次刷新倒计时，以及手动「刷新」按钮。
 - 只统计 `Status = Available`、余额大于 0 且尚未过期的代金券；已用完、已作废、已过期的不计入。
 
 数据来自阿里云 BSS OpenAPI 的 `QueryCashCoupons`（API 版本 `2017-12-14`，默认端点 `https://business.aliyuncs.com`）。
@@ -34,11 +37,19 @@ git clone https://github.com/Hankxu-316/dsh-aliyun-voucher.git
 
 ### 凭据怎么保存
 
-- 保存在本机 DSH 的凭据存储（`$DSH_HOME/.credentials.yaml`）里，引用名是 `DSH_ALIYUN_VOUCHER_ACCESS_KEY_ID` 和 `DSH_ALIYUN_VOUCHER_ACCESS_KEY_SECRET`；也可以通过同名环境变量提供。
+- 保存在本机 DSH 的凭据存储（`$DSH_HOME/.credentials.yaml`）里的一条插件自有记录 `dsh-aliyun-voucher/aliyun` 中，AccessKey ID 与 Secret 通过 `modifyRecord` **一次原子写入**，不会出现只更新了一半的中间状态。
+- 兼容 0.1.x：旧版本写在 `DSH_ALIYUN_VOUCHER_ACCESS_KEY_ID` / `DSH_ALIYUN_VOUCHER_ACCESS_KEY_SECRET` 引用（或同名环境变量）里的凭据仍可读取；下次保存时会自动迁移到新记录并清理旧的本机引用。
 - AccessKey Secret 只在 Host 端用于计算请求签名，**不会**被写入插件配置、日志或返回给页面；界面只显示脱敏后的 AccessKey ID（如 `LTAI…abcd`）。
 - 签名与查询全部在本机 Host 完成，只向阿里云 `business.aliyuncs.com` 发送只读请求。插件不会扣除任何费用或修改云资源。
 - Host 端的余额与凭据路由要求已认证的本机 owner 身份；跨站页面或其他访问者拿不到这些接口。
 - 在弹窗的「AccessKey 设置」里可以「清除已保存的凭据」。
+
+### 余额历史（估算已用）
+
+- 每次成功向阿里云查询后，插件会把 `{时间, 可用余额, 可用张数}` 记录到 `$DSH_HOME/dsh-aliyun-voucher/history.json`（如果设置了 `DSH_HOME` 环境变量则位于其下）。记录只增删在数值变化或进入新的一天时，保留最近 16 天。
+- 该文件**只包含金额、张数、时间戳和一个由 AccessKey ID 单向派生的账号标识**，不包含 AccessKey ID、Secret 或其他凭据。
+- 「今日已用」是今天零点余额与本日最新余额之差（没有零点前的记录时，从今天首次查询到的余额起算）；「近 7 天已用」按同样方式逐日统计。它们是根据插件观测到的余额变化做的估算，**不是阿里云官方账单**：插件未运行、电脑休眠或查询失败期间的消耗不会被计入；当天新发放或到期的代金券可能让「已用」偏低或显示为「新增」。
+- 换用另一个阿里云账号的 AccessKey 时会自动按账号隔离，不会混用历史；删除该文件只会清空本地走势记录。
 
 ## 出错时
 
@@ -47,8 +58,10 @@ git clone https://github.com/Hankxu-316/dsh-aliyun-voucher.git
 | AccessKey ID 无效或已停用 | 检查 AccessKey 是否复制正确、是否被禁用，或重新生成 |
 | AccessKey Secret 不正确，或本机时间偏差过大 | 重新粘贴 Secret；校准系统时间 |
 | 没有查询代金券的权限 | 给对应 RAM 用户授予 `AliyunBSSReadOnlyAccess` 或至少 `bss:DescribeCoupons` |
-| 请求过于频繁 | 阿里云限流，稍后重试；插件会保留上一次成功的结果 |
-| 无法连接阿里云 | 检查网络后点「重试」；已显示的旧结果会标记为可能过期 |
+| 请求过于频繁 | 阿里云限流；插件进入退避，弹窗显示上次成功的结果和下次自动重试的倒计时，也可点「刷新」立即重试 |
+| 无法连接阿里云 | 插件按退避策略自动重试，同时保留可能过期的旧结果并给出提示；点「重试」/「刷新」可立即重试 |
+
+连续失败时自动重试采用退避：第一次等待一个刷新间隔（默认 60 秒），第二次 2 倍（120 秒），之后 5 倍（封顶 300 秒，且不低于配置的刷新间隔）；成功后立即恢复正常轮询。手动「刷新」不受退避限制，但两次手动强制刷新之间至少间隔 10 秒，期间点击会提示稍后再试，不会额外调用阿里云。
 
 如果 API 调用报 `AccountNoQueryPricePermission` 之类的权限码，也属于第 3 类权限问题。
 
@@ -58,7 +71,7 @@ git clone https://github.com/Hankxu-316/dsh-aliyun-voucher.git
 
 | 字段 | 默认值 | 说明 |
 |---|---|---|
-| `refreshSeconds` | `60` | 余额缓存 / 自动刷新间隔，15–3600 秒。缓存命中时不会重复请求阿里云；手动「刷新」强制重新查询 |
+| `refreshSeconds` | `60` | 余额缓存 / 自动刷新间隔，15–3600 秒。缓存命中时不会重复请求阿里云；手动「刷新」强制重新查询（10 秒冷却）；失败退避以此为基数 |
 | `endpoint` | `https://business.aliyuncs.com` | 阿里云 BSS OpenAPI 端点，必须为 HTTPS。中国内地默认账号无需修改 |
 
 在 `cordis.patch.yml` 中覆盖的例子：
@@ -72,7 +85,7 @@ git clone https://github.com/Hankxu-316/dsh-aliyun-voucher.git
 ## 局限
 
 - 只查询「代金券」（`QueryCashCoupons`）。账户现金余额、信用额度、优惠券（`DescribeCoupon`）不在本插件范围内。
-- 「自动刷新」是 Host 缓存 + 页面定时轮询（默认 60 秒），不是余额一变化就立即推送；想立刻看到最新值可点弹窗里的「刷新」。
+- 「自动刷新」是 Host 缓存 + 页面定时轮询（默认 60 秒），不是余额一变化就立即推送；页面隐藏时暂停轮询。想立刻看到最新值可点弹窗里的「刷新」。
 - 需要能创建阿里云 AccessKey；只持有模型 API Key 无法查询账单。
 
 ## 开发
@@ -80,10 +93,10 @@ git clone https://github.com/Hankxu-316/dsh-aliyun-voucher.git
 ```bash
 npm install                      # 只安装构建用的 devDependencies（esbuild）
 npm run build                    # 把 src/client.jsx 编译为 lib/client.js
-node --test test/*.test.mjs     # BSS 签名、解析与错误映射单元测试
+node --test test/*.test.mjs     # BSS、历史统计、Host 路由/退避/凭据原子写入测试
 ```
 
-目录结构：`index.js` 是 Host 插件（凭据、签名请求、缓存与三条 owner-only 路由）；`lib/bss.mjs` 是纯函数加 fetch 的阿里云 RPC 客户端；`src/client.jsx` → `lib/client.js` 是浏览器端插槽组件。
+目录结构：`index.js` 是 Host 插件（凭据、签名请求、缓存、退避、历史记录与 owner-only 路由）；`lib/bss.mjs` 是纯函数加 fetch 的阿里云 RPC 客户端；`lib/history.mjs` 是本地余额历史的记录与统计；`src/client.jsx` → `lib/client.js` 是浏览器端插槽组件。
 
 ## 许可
 

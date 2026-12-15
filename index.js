@@ -3,18 +3,29 @@
  *
  * It owns the Alibaba Cloud AccessKey (via DSH's credential service), signs
  * the BSS OpenAPI request on this machine, caches the result briefly and
- * serves three owner-only JSON routes to the Client half below the composer.
+ * serves owner-only JSON routes to the Client half below the composer.
  */
 import { createHash } from 'node:crypto';
+import os from 'node:os';
+import path from 'node:path';
 import { BssError, DEFAULT_ENDPOINT, queryCashCoupons } from './lib/bss.mjs';
+import { emptyHistory, loadHistory, recordSnapshot, saveHistory, summarizeHistory } from './lib/history.mjs';
 
 export const name = 'dsh-aliyun-voucher';
 export const inject = ['webServer', 'credentials'];
 
 const ROUTE_PREFIX = '/dsh-aliyun-voucher/api';
+/** One credential record keeps the ID and the Secret in a single atomic write. */
+const CREDENTIALS_RECORD_KEY = 'dsh-aliyun-voucher/aliyun';
+/** Names of the two fields inside that record. */
+const RECORD_ID_FIELD = 'DSH_ALIYUN_VOUCHER_ACCESS_KEY_ID';
+const RECORD_SECRET_FIELD = 'DSH_ALIYUN_VOUCHER_ACCESS_KEY_SECRET';
+/** Read-only migration path for credentials saved by 0.1.x or supplied as env vars. */
 const ACCESS_KEY_ID_REF = 'DSH_ALIYUN_VOUCHER_ACCESS_KEY_ID';
 const ACCESS_KEY_SECRET_REF = 'DSH_ALIYUN_VOUCHER_ACCESS_KEY_SECRET';
 const MAX_BODY_BYTES = 16384;
+/** Manual "refresh" clicks are coalesced within this window. */
+const FORCE_MIN_INTERVAL_MS = 10000;
 
 function sendJson(res, status, payload) {
   const body = JSON.stringify(payload);
@@ -85,6 +96,11 @@ function fingerprintOf(accessKeyId, accessKeySecret) {
   return createHash('sha256').update(`${accessKeyId}\u0000${accessKeySecret}`).digest('hex');
 }
 
+/** Stable, non-reversible account tag for the local history file (ID only). */
+function accountTagOf(accessKeyId) {
+  return createHash('sha256').update(`voucher-account\u0000${accessKeyId}`).digest('hex').slice(0, 16);
+}
+
 function toClientError(error) {
   if (error instanceof BssError) {
     return {
@@ -98,6 +114,30 @@ function toClientError(error) {
   return { code: 'INTERNAL', message: error instanceof Error ? error.message : String(error) };
 }
 
+/**
+ * Consecutive-failure backoff: base, 2×base, then 5×base capped at 5 minutes.
+ * The delay never drops below the configured refresh interval.
+ */
+export function retryDelayMs(baseSeconds, attempts) {
+  const base = Math.max(1, Number(baseSeconds) || 60) * 1000;
+  const factor = attempts <= 1 ? 1 : attempts === 2 ? 2 : 5;
+  return Math.max(base, Math.min(300000, base * factor));
+}
+
+function defaultHistoryFile() {
+  const home = process.env.DSH_HOME || path.join(os.homedir(), '.dsh');
+  return path.join(path.resolve(home), 'dsh-aliyun-voucher', 'history.json');
+}
+
+function parseCredentialRecord(record) {
+  if (record === null || typeof record !== 'object') return null;
+  if (record.kind !== 'api-key' || record.env === null || typeof record.env !== 'object') return null;
+  const accessKeyId = typeof record.env[RECORD_ID_FIELD] === 'string' ? record.env[RECORD_ID_FIELD].trim() : '';
+  const accessKeySecret = typeof record.env[RECORD_SECRET_FIELD] === 'string' ? record.env[RECORD_SECRET_FIELD].trim() : '';
+  if (accessKeyId === '' || accessKeySecret === '') return null;
+  return { accessKeyId, accessKeySecret };
+}
+
 export function apply(ctx, config) {
   const refreshSeconds = Number.isInteger(config?.refreshSeconds) && config.refreshSeconds >= 15 && config.refreshSeconds <= 3600
     ? config.refreshSeconds
@@ -109,11 +149,24 @@ export function apply(ctx, config) {
   } catch {
     // Invalid endpoint falls back to the China-region default.
   }
+  const historyFile = defaultHistoryFile();
 
   let cache = null; // { fingerprint, at, payload }
   let inflight = null; // { fingerprint, promise }
+  let failure = null; // { fingerprint, attempts, error, nextRetryAt }
+  let lastForceAt = 0;
+  let historyState = null;
+  let historyAccount = null;
+
+  function warn(message) {
+    try { ctx.logger?.warn?.(`[dsh-aliyun-voucher] ${message}`); } catch { /* logging is best effort */ }
+  }
 
   async function readCredentials() {
+    // New layout: one record written atomically.
+    const record = parseCredentialRecord(await ctx.credentials.readRecord(CREDENTIALS_RECORD_KEY));
+    if (record !== null) return record;
+    // Legacy layout: two named references (or environment variables).
     const [idHit, secretHit] = await Promise.all([
       ctx.credentials.resolve(ACCESS_KEY_ID_REF),
       ctx.credentials.resolve(ACCESS_KEY_SECRET_REF),
@@ -124,12 +177,38 @@ export function apply(ctx, config) {
     return { accessKeyId, accessKeySecret };
   }
 
-  function resetCache() {
-    cache = null;
-    inflight = null;
+  async function clearLegacyRefs() {
+    for (const ref of [ACCESS_KEY_ID_REF, ACCESS_KEY_SECRET_REF]) {
+      try { await ctx.credentials.unset(ref); } catch (error) {
+        warn(`legacy credential reference cleanup failed: ${error instanceof Error ? error.message : String(error)}`);
+      }
+    }
   }
 
-  function successPayload(result, masked) {
+  function recordHistory(accessKeyId, result, at) {
+    const account = accountTagOf(accessKeyId);
+    try {
+      if (historyState === null || historyAccount !== account) {
+        historyState = loadHistory(historyFile, account);
+        historyAccount = account;
+      }
+      const previous = historyState;
+      const next = recordSnapshot(previous, { t: at, total: result.total, count: result.count });
+      if (next !== previous) {
+        historyState = next;
+        try {
+          saveHistory(historyFile, account, next);
+        } catch (error) {
+          warn(`history could not be saved: ${error instanceof Error ? error.message : String(error)}`);
+        }
+      }
+    } catch (error) {
+      warn(`history update failed: ${error instanceof Error ? error.message : String(error)}`);
+    }
+    return summarizeHistory(historyState ?? emptyHistory(), at);
+  }
+
+  function successPayload(result, masked, history, at) {
     return {
       ok: true,
       configured: true,
@@ -137,13 +216,28 @@ export function apply(ctx, config) {
       total: result.total,
       count: result.count,
       vouchers: result.vouchers,
-      fetchedAt: new Date().toISOString(),
+      fetchedAt: new Date(at).toISOString(),
       stale: false,
       refreshSeconds,
+      history,
     };
   }
 
-  async function getBalance(force) {
+  function backoffOutcome(credsFingerprint, masked, failureState) {
+    const retryAt = new Date(failureState.nextRetryAt).toISOString();
+    if (cache !== null && cache.fingerprint === credsFingerprint) {
+      return {
+        ...cache.payload, stale: true, warning: failureState.error, refreshSeconds,
+        retryAt, backingOff: true,
+      };
+    }
+    return {
+      ok: false, configured: true, accessKeyIdMasked: masked, error: failureState.error,
+      refreshSeconds, retryAt, backingOff: true,
+    };
+  }
+
+  async function getBalance(forceRequested) {
     let creds;
     try {
       creds = await readCredentials();
@@ -159,13 +253,36 @@ export function apply(ctx, config) {
     const fingerprint = fingerprintOf(creds.accessKeyId, creds.accessKeySecret);
     const masked = maskAccessKeyId(creds.accessKeyId);
     if (cache !== null && cache.fingerprint !== fingerprint) cache = null;
+    if (failure !== null && failure.fingerprint !== fingerprint) failure = null;
     if (inflight !== null && inflight.fingerprint !== fingerprint) inflight = null;
 
     const now = Date.now();
-    if (!force && cache !== null && cache.fingerprint === fingerprint && now - cache.at < refreshSeconds * 1000) {
-      return { ...cache.payload, fromCache: true };
+    let force = forceRequested;
+    let refreshThrottled = false;
+    if (forceRequested) {
+      if (now - lastForceAt < FORCE_MIN_INTERVAL_MS) {
+        force = false;
+        refreshThrottled = true;
+      } else {
+        lastForceAt = now;
+      }
     }
-    if (inflight !== null && inflight.fingerprint === fingerprint) return inflight.promise;
+    const throttledExtras = () => (refreshThrottled
+      ? { refreshThrottled: true, retryInMs: Math.max(0, FORCE_MIN_INTERVAL_MS - (now - lastForceAt)) }
+      : {});
+
+    // A manual refresh that is inside the cooldown falls through to the normal
+    // cache/backoff path, so repeated clicks never add upstream traffic.
+    if (!force && cache !== null && cache.fingerprint === fingerprint && now - cache.at < refreshSeconds * 1000) {
+      return { ...cache.payload, fromCache: true, ...throttledExtras() };
+    }
+    if (!force && failure !== null && failure.fingerprint === fingerprint && now < failure.nextRetryAt) {
+      return backoffOutcome(fingerprint, masked, failure);
+    }
+    if (inflight !== null && inflight.fingerprint === fingerprint) {
+      const shared = await inflight.promise;
+      return refreshThrottled && shared?.ok ? { ...shared, ...throttledExtras() } : shared;
+    }
 
     const promise = (async () => {
       try {
@@ -175,15 +292,22 @@ export function apply(ctx, config) {
           endpoint,
           timeoutMs: 15000,
         });
-        const payload = successPayload(result, masked);
-        cache = { fingerprint, at: Date.now(), payload };
+        const at = Date.now();
+        failure = null;
+        const history = recordHistory(creds.accessKeyId, result, at);
+        const payload = successPayload(result, masked, history, at);
+        cache = { fingerprint, at, payload };
         return payload;
       } catch (error) {
         const clientError = toClientError(error);
-        if (cache !== null && cache.fingerprint === fingerprint) {
-          return { ...cache.payload, stale: true, warning: clientError, refreshSeconds };
-        }
-        return { ok: false, configured: true, accessKeyIdMasked: masked, error: clientError, refreshSeconds };
+        const attempts = (failure !== null && failure.fingerprint === fingerprint ? failure.attempts : 0) + 1;
+        const at = Date.now();
+        const failureState = {
+          fingerprint, attempts, error: clientError,
+          nextRetryAt: at + retryDelayMs(refreshSeconds, attempts),
+        };
+        failure = failureState;
+        return backoffOutcome(fingerprint, masked, failureState);
       }
     })();
     inflight = { fingerprint, promise };
@@ -217,35 +341,46 @@ export function apply(ctx, config) {
     // Validate with one read-only call before storing; a bad key never replaces
     // a working stored key.
     let result;
-    let payload;
     try {
       result = await queryCashCoupons({ accessKeyId, accessKeySecret, endpoint, timeoutMs: 15000 });
-      payload = successPayload(result, maskAccessKeyId(accessKeyId));
     } catch (error) {
       sendJson(res, 200, { ok: false, error: toClientError(error) });
       return;
     }
     try {
-      await ctx.credentials.set(ACCESS_KEY_ID_REF, accessKeyId);
-      await ctx.credentials.set(ACCESS_KEY_SECRET_REF, accessKeySecret);
+      // One record, one serialized write: ID and Secret always change together.
+      await ctx.credentials.modifyRecord(CREDENTIALS_RECORD_KEY, async () => ({
+        kind: 'api-key',
+        env: {
+          [RECORD_ID_FIELD]: accessKeyId,
+          [RECORD_SECRET_FIELD]: accessKeySecret,
+        },
+      }));
     } catch (error) {
       throw httpError(500, 'STORAGE_ERROR', `Could not save credentials: ${error instanceof Error ? error.message : String(error)}`);
     }
-    cache = null;
-    inflight = null;
+    await clearLegacyRefs();
+    const at = Date.now();
+    failure = null;
+    lastForceAt = at;
     const fingerprint = fingerprintOf(accessKeyId, accessKeySecret);
-    cache = { fingerprint, at: Date.now(), payload };
+    const history = recordHistory(accessKeyId, result, at);
+    const payload = successPayload(result, maskAccessKeyId(accessKeyId), history, at);
+    cache = { fingerprint, at, payload };
     sendJson(res, 200, { ok: true, balance: payload });
   }
 
   async function handleClearCredentials(req, res) {
     try {
-      await ctx.credentials.unset(ACCESS_KEY_ID_REF);
-      await ctx.credentials.unset(ACCESS_KEY_SECRET_REF);
+      await ctx.credentials.deleteRecord(CREDENTIALS_RECORD_KEY);
     } catch (error) {
       throw httpError(500, 'STORAGE_ERROR', `Could not clear credentials: ${error instanceof Error ? error.message : String(error)}`);
     }
-    resetCache();
+    await clearLegacyRefs();
+    cache = null;
+    inflight = null;
+    failure = null;
+    lastForceAt = 0;
     sendJson(res, 200, { ok: true });
   }
 
@@ -266,7 +401,7 @@ export function apply(ctx, config) {
     } catch (error) {
       const status = Number.isInteger(error?.statusCode) ? error.statusCode : 500;
       if (status >= 500) {
-        try { ctx.logger?.warn?.('[dsh-aliyun-voucher] request failed: ' + (error instanceof Error ? error.message : String(error))); } catch { /* logging is best effort */ }
+        warn('request failed: ' + (error instanceof Error ? error.message : String(error)));
       }
       if (res.headersSent) {
         try { res.end(); } catch { /* connection already gone */ }
@@ -283,13 +418,13 @@ export function apply(ctx, config) {
   };
 
   const routes = [
-    ["GET", `${ROUTE_PREFIX}/balance`, handleBalance],
-    ["POST/DELETE", `${ROUTE_PREFIX}/credentials`, handleCredentials],
+    ['GET', `${ROUTE_PREFIX}/balance`, handleBalance],
+    ['POST/DELETE', `${ROUTE_PREFIX}/credentials`, handleCredentials],
   ];
-  for (const [method, path, handler] of routes) {
+  for (const [method, pathname, handler] of routes) {
     ctx.effect(
-      () => ctx.webServer.register({ kind: 'exact', path, auth: 'required', handler: guard(handler) }),
-      `dsh-aliyun-voucher: ${method} ${path}`,
+      () => ctx.webServer.register({ kind: 'exact', path: pathname, auth: 'required', handler: guard(handler) }),
+      `dsh-aliyun-voucher: ${method} ${pathname}`,
     );
   }
 }
