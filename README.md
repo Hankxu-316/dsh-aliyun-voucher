@@ -1,84 +1,85 @@
-# 阿里云代金券余额（dsh-aliyun-voucher）
+# Alibaba Cloud Voucher Balance for DeepSeek Harness
 
-在 DSH 消息输入框下方的状态栏里显示阿里云**代金券**的剩余可用总额，点击金额可以查看每张代金券的余额、面值和到期时间，或直接在弹窗里配置查询所需的 AccessKey。
+[English](README.md) | [简体中文](README.zh-CN.md)
 
-## 安装
+**dsh-aliyun-voucher** is a small [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness) (DSH) plugin that shows how much of your Alibaba Cloud voucher (代金券) is left without opening the billing console. A compact chip sits in the status bar below the message composer; click it to see each voucher's balance, face value, expiry date, today's usage and a dated 7-day usage chart, or to configure the AccessKey right inside DSH.
 
-需要 DeepSeek Harness（DSH）`^0.3.0-rc.2`，在 `0.3.0-rc.2` 桌面版实测。
+## Install
+
+Requires DSH `^0.3.0-rc.2`; tested on DSH `0.3.0-rc.2` Desktop.
+
+- **npm:** install the package `dsh-aliyun-voucher` from your DSH plugin manager (**Plugins → Add plugin**).
+- **From source:**
 
 ```bash
 git clone https://github.com/Hankxu-316/dsh-aliyun-voucher.git
 ```
 
-在 DSH 左侧打开 **插件** → **添加插件** → 选择克隆下来的 `dsh-aliyun-voucher` 目录即可安装并启用。也可以在组合包配置里把它作为本地依赖安装。插件只依赖 Node 内置模块，不需要额外安装运行时依赖。
+Open **Plugins → Add plugin** in DSH and pick the cloned `dsh-aliyun-voucher` directory. The plugin uses only Node built-ins at runtime; no extra runtime dependencies are needed.
 
-## 显示什么
+## What it shows
 
-- 输入框下方的小胶囊：`阿里云代金券 · 剩余 ¥xxx.xx`，默认每 60 秒刷新一次，切回窗口时也会刷新；余额变少后无需打开控制台即可看到。
-- 点击胶囊打开明细弹窗：
-  - 可用代金券总额与张数；
-  - **今日已用**金额（本地实时估算，有新增时显示「今日新增」）；
-  - **每日已用（近 7 天）**柱状图：横轴是日期（如 `12-15`），每根柱上方直接标出当天金额，今天高亮；往期来自阿里云官方每日账单，今日为本地估算；
-  - **7 天内到期提醒**：胶囊上显示「即将到期」，弹窗里有汇总提示，每张即将到期的券带「N 天后到期」标签；
-  - 每张可用代金券的描述、剩余余额、面值（与余额不同时显示）、到期日、适用产品；
-  - 相对更新时间（如「2 分钟前」）与下次刷新倒计时，以及手动「刷新」按钮。
-- 只统计 `Status = Available`、余额大于 0 且尚未过期的代金券；已用完、已作废、已过期的不计入。
+- **Status-bar chip:** `Alibaba Cloud vouchers · left ¥xxx.xx`, refreshed every 60 seconds while the page is visible (and re-checked when the window regains focus).
+- **Click the chip** to open the detail popover:
+  - total available voucher balance and number of usable vouchers;
+  - **used today** amount (a local live estimate; shows "added today" when the balance increased);
+  - **daily usage (last 7 days)** bar chart: the x-axis shows dates such as `12-15`, every bar is labelled with its own amount, and today is highlighted. Past days come from Alibaba Cloud's official daily bills; today is a local estimate;
+  - **expiring-soon reminder:** the chip shows "expiring soon" when a voucher expires within 7 days; the popover lists how many are expiring and tags each one with "expires in Nd";
+  - each available voucher's description, remaining balance, face value (when different from the balance), expiry date and applicable products;
+  - relative last-updated time (e.g. "2m ago"), a countdown to the next automatic refresh, and a manual **Refresh** button.
+- Only vouchers with `Status = Available`, a positive balance and a future expiry are counted; exhausted, cancelled and expired vouchers are excluded.
 
-数据来自阿里云 BSS OpenAPI 的 `QueryCashCoupons`（API 版本 `2017-12-14`，默认端点 `https://business.aliyuncs.com`）。
+Balance data comes from Alibaba Cloud BSS OpenAPI `QueryCashCoupons` (API version `2017-12-14`, default endpoint `https://business.aliyuncs.com`). Daily usage comes from `DescribeInstanceBill` (see below).
 
-## 第一次使用：配置 AccessKey
+## First-time setup: Alibaba Cloud AccessKey
 
-> 注意：调用模型用的 `ALIYUN_API_KEY` 是千问AI平台的 API Key，**不能**用来查询阿里云账单或代金券。这里需要的是阿里云账号的 **AccessKey ID / AccessKey Secret**。
+> **Note:** the `ALIYUN_API_KEY` used for model calls (a Qianwen AI Platform API key) cannot query Alibaba Cloud billing or vouchers. This plugin needs an Alibaba Cloud **AccessKey ID / AccessKey Secret** of a RAM user.
 
-1. 点击输入框下方的「阿里云代金券 · 待配置」胶囊。
-2. 按弹窗里的步骤，在阿里云控制台创建一个 **RAM 用户**并为它生成 AccessKey（不建议直接使用主账号 AccessKey）。
-3. 给这个 RAM 用户授予只读账单权限：系统策略 **`AliyunBSSReadOnlyAccess`**；或者自定义策略，至少允许 `bss:DescribeCoupons`（对应 `QueryCashCoupons` 的授权操作，控制台兼容名也接受 `bss:QueryCashCoupons`）。
-4. 把 AccessKey ID 和 AccessKey Secret 粘贴到弹窗里，点「保存并查询」。插件会先用它做一次只读查询验证，验证通过才保存。
+1. Click the **Alibaba Cloud vouchers · set up** chip below the composer.
+2. Follow the steps in the popover: create a **RAM user** in the Alibaba Cloud console and generate an AccessKey for it (a root-account AccessKey is not recommended).
+3. Grant that RAM user read-only billing permissions: the system policy **`AliyunBSSReadOnlyAccess`**, or a custom policy that allows at least `bss:DescribeCoupons` (the authorization action for `QueryCashCoupons`) plus daily bill reading (`DescribeInstanceBill`).
+4. Paste the AccessKey ID and Secret into the popover and click **Save and query**. The plugin verifies them with one read-only call before storing anything.
 
-### 凭据怎么保存
+### How credentials are stored
 
-- 保存在本机 DSH 的凭据存储（`$DSH_HOME/.credentials.yaml`）里的一条插件自有记录 `dsh-aliyun-voucher/aliyun` 中，AccessKey ID 与 Secret 通过 `modifyRecord` **一次原子写入**，不会出现只更新了一半的中间状态。
-- 兼容 0.1.x：旧版本写在 `DSH_ALIYUN_VOUCHER_ACCESS_KEY_ID` / `DSH_ALIYUN_VOUCHER_ACCESS_KEY_SECRET` 引用（或同名环境变量）里的凭据仍可读取；下次保存时会自动迁移到新记录并清理旧的本机引用。
-- AccessKey Secret 只在 Host 端用于计算请求签名，**不会**被写入插件配置、日志或返回给页面；界面只显示脱敏后的 AccessKey ID（如 `LTAI…abcd`）。
-- 签名与查询全部在本机 Host 完成，只向阿里云 `business.aliyuncs.com` 发送只读请求。插件不会扣除任何费用或修改云资源。
-- Host 端的余额与凭据路由要求已认证的本机 owner 身份；跨站页面或其他访问者拿不到这些接口。
-- 在弹窗的「AccessKey 设置」里可以「清除已保存的凭据」。
+- Credentials live in DSH's local credential store (`$DSH_HOME/.credentials.yaml`) as a single plugin-owned record, `dsh-aliyun-voucher/aliyun`. The ID and Secret are written together via `modifyRecord` in **one atomic operation**, so a partial pair can never be stored.
+- Backwards compatible with 0.1.x: credentials previously stored in the `DSH_ALIYUN_VOUCHER_ACCESS_KEY_ID` / `DSH_ALIYUN_VOUCHER_ACCESS_KEY_SECRET` references (or supplied as environment variables with those names) are still read; the next save migrates them to the atomic record and clears the old local references.
+- The AccessKey Secret is used only on the Host side to sign requests. It is **never** written to plugin config or logs and never returned to the page; the UI only shows a masked AccessKey ID such as `LTAI…abcd`.
+- Signing and querying are done locally by the Host. Only read-only requests are sent to `business.aliyuncs.com`; the plugin never spends money or changes cloud resources.
+- The Host's balance and credential routes require an authenticated local owner. Cross-site pages and other visitors cannot call them.
+- Use **AccessKey settings → Remove saved credentials** in the popover to forget the saved credentials.
 
-### 余额历史与每日已用
+### Balance history and daily usage
 
-- **往期（昨天及之前 6 天）来自阿里云账单**：插件调用 BSS OpenAPI `DescribeInstanceBill`（`Granularity=DAILY`），按天汇总 `DeductedByCoupons` 与 `DeductedByCashCoupons` 的抵扣金额。实测这个学生代金券在百炼账单里记在 `DeductedByCoupons`（优惠券抵扣）下，所以不能只看 `DeductedByCashCoupons`。往期金额缓存到 `$DSH_HOME/dsh-aliyun-voucher/bills.json`：已出账的旧日期只查询一次，昨天每小时最多重新核对一次；某天查询失败时 5 分钟内不重试，余额功能不受影响。
-- **今日为本地实时估算**：每次成功查询余额后，插件把 `{时间, 可用余额, 可用张数}` 记录到 `$DSH_HOME/dsh-aliyun-voucher/history.json`。记录只增删在数值变化或进入新的一天时，保留最近 16 天。
-- 「今日已用」是今天零点余额与本日最新余额之差（没有零点前的记录时，从今天首次查询到的余额起算）。插件未运行、电脑休眠或查询失败期间的消耗不会被计入；当天新发放或到期的代金券可能让「已用」偏低或显示为「新增」。
-- 如果账号没有账单查询权限，或当日账单尚未出账，往期对应日期会回退到本地记录估算并标记「本地估算」；连本地记录也没有的日期标记为「暂无数据」（柱子上显示 `—`），不会当成 0。此时标题旁的合计显示为「已记录合计」，下方也会说明数据来源。使用 `AliyunBSSReadOnlyAccess` 的 RAM 用户已实测可以读取每日账单；若用自定义最小权限策略，需要同时允许余额/代金券查询和 `DescribeInstanceBill` 账单查询。
-- `history.json` 与 `bills.json` **只包含金额、张数、时间戳和一个由 AccessKey ID 单向派生的账号标识**，不包含 AccessKey ID、Secret 或其他凭据。换用另一个阿里云账号时会按账号隔离。
+- **Past days (yesterday and the previous five days) come from Alibaba Cloud bills.** The plugin calls BSS OpenAPI `DescribeInstanceBill` with `Granularity=DAILY` and sums `DeductedByCoupons` plus `DeductedByCashCoupons` per day. On the student voucher tested here, Qianwen/Bailian (百炼) bill lines record the deduction under `DeductedByCoupons` (coupon deduction), so checking only `DeductedByCashCoupons` would miss it. Daily totals are cached in `$DSH_HOME/dsh-aliyun-voucher/bills.json`: finalized old days are fetched once; yesterday is re-checked at most once per hour. If a bill query fails, it is retried after 5 minutes and the balance feature keeps working.
+- **Today is a live local estimate.** After every successful balance query the plugin records `{time, available balance, voucher count}` in `$DSH_HOME/dsh-aliyun-voucher/history.json`, keeping the last 16 days. Snapshots are only appended when the value changes or a new local day starts.
+- **Used today** is the difference between the balance at local midnight (or the first observation today when no earlier snapshot exists) and the latest balance. Usage while the plugin was not running, during sleep, or across failed queries is not counted; a new voucher granted or an expiry during the day can make "used" look lower or appear as "added".
+- If an account lacks bill-query permission, or a day's bill has not been issued yet, that past day falls back to the local snapshot estimate and is marked **local estimate**. A day with neither official bill nor local observations is marked **no data** (shown as `—`) instead of pretending to be zero; the header total then reads **recorded total** and a note under the chart explains the data sources. The `AliyunBSSReadOnlyAccess` RAM policy was verified to allow reading daily bills.
+- `history.json` and `bills.json` contain **only amounts, voucher counts, timestamps and an account tag derived one-way from the AccessKey ID** — never the AccessKey ID, Secret or other credentials. Switching to a different Alibaba Cloud account isolates its history automatically. Deleting either file only clears local trend data; credentials and balance queries are unaffected.
 
-删除这两个文件只会清空本地走势记录，不影响余额查询和凭据。
+## When something goes wrong
 
-## 出错时
-
-| 界面提示 | 原因与处理 |
+| What the UI says | Cause and fix |
 |---|---|
-| AccessKey ID 无效或已停用 | 检查 AccessKey 是否复制正确、是否被禁用，或重新生成 |
-| AccessKey Secret 不正确，或本机时间偏差过大 | 重新粘贴 Secret；校准系统时间 |
-| 没有查询代金券的权限 | 给对应 RAM 用户授予 `AliyunBSSReadOnlyAccess` 或至少 `bss:DescribeCoupons` |
-| 请求过于频繁 | 阿里云限流；插件进入退避，弹窗显示上次成功的结果和下次自动重试的倒计时，也可点「刷新」立即重试 |
-| 无法连接阿里云 | 插件按退避策略自动重试，同时保留可能过期的旧结果并给出提示；点「重试」/「刷新」可立即重试 |
+| AccessKey ID is invalid | Check that the AccessKey was copied correctly and is enabled, or create a new one |
+| AccessKey Secret is incorrect, or the system clock is too far off | Paste the Secret again; synchronize the system clock |
+| No permission to query vouchers | Grant the RAM user `AliyunBSSReadOnlyAccess`, or at least `bss:DescribeCoupons` |
+| Request throttled | Alibaba Cloud is rate-limiting; the plugin backs off and keeps showing the last successful result. The footer shows when it will retry; Refresh retries immediately (subject to the 10 s cooldown) |
+| Cannot reach Alibaba Cloud | The plugin retries automatically with backoff, keeps the possibly outdated result and marks it as such; Retry / Refresh tries again immediately |
 
-连续失败时自动重试采用退避：第一次等待一个刷新间隔（默认 60 秒），第二次 2 倍（120 秒），之后 5 倍（封顶 300 秒，且不低于配置的刷新间隔）；成功后立即恢复正常轮询。手动「刷新」不受退避限制，但两次手动强制刷新之间至少间隔 10 秒，期间点击会提示稍后再试，不会额外调用阿里云。
+Error codes such as `AccountNoQueryPricePermission` are permission problems of the third kind above.
 
-如果 API 调用报 `AccountNoQueryPricePermission` 之类的权限码，也属于第 3 类权限问题。
+Consecutive failures use backoff: one refresh interval (default 60 s), then 2× (120 s), then 5× capped at 300 s and never below the configured interval. A success resets the normal schedule immediately. Manual Refresh bypasses the failure backoff, but two manual refreshes must be at least 10 seconds apart; a click inside the cooldown says to try again later and does not call Alibaba Cloud.
 
-## 配置项
+## Configuration
 
-可选配置（在 profile 的 `cordis.patch.yml` 里覆盖 `dsh-aliyun-voucher` 条目的 `config`）：
+All settings are optional. Override the `config` of the `dsh-aliyun-voucher` entry in your profile's `cordis.patch.yml`:
 
-| 字段 | 默认值 | 说明 |
+| Field | Default | Meaning |
 |---|---|---|
-| `refreshSeconds` | `60` | 余额缓存 / 自动刷新间隔，15–3600 秒。缓存命中时不会重复请求阿里云；手动「刷新」强制重新查询（10 秒冷却）；失败退避以此为基数 |
-| `endpoint` | `https://business.aliyuncs.com` | 阿里云 BSS OpenAPI 端点，必须为 HTTPS。中国内地默认账号无需修改 |
-| `officialBills` | `true` | 是否查询 `DescribeInstanceBill` 官方每日账单来显示往期真实已用。设为 `false` 后只使用本地余额快照估算 |
-
-在 `cordis.patch.yml` 中覆盖的例子：
+| `refreshSeconds` | `60` | Balance cache / polling interval in seconds, 15–3600. Cache hits do not call Alibaba Cloud; manual Refresh forces a fresh query (10 s cooldown); failure backoff is based on this value |
+| `endpoint` | `https://business.aliyuncs.com` | BSS OpenAPI endpoint; must be HTTPS. Not needed for default mainland-China accounts |
+| `officialBills` | `true` | Query official `DescribeInstanceBill` daily bills for past-day usage. Set to `false` to use only local balance snapshots |
 
 ```yaml
 - id: dsh-aliyun-voucher
@@ -86,23 +87,23 @@ git clone https://github.com/Hankxu-316/dsh-aliyun-voucher.git
     refreshSeconds: 120
 ```
 
-## 局限
+## Limitations
 
-- 余额只查询「代金券」（`QueryCashCoupons`），用量读取每日账单抵扣金额；账户现金余额、信用额度、其他优惠券（`DescribeCoupon`）不在本插件范围内。
-- 余额自动刷新是 Host 缓存 + 页面定时轮询（默认 60 秒），不是余额一变化就立即推送；页面隐藏时暂停轮询。想立刻看到最新值可点弹窗里的「刷新」。
-- 「今日已用」是本地估算；阿里云当日账单尚未最终出账，所以今日不取自官方账单。官方往期账单也可能在次日才完成结算，这时昨天的数字会先显示本地估算，之后自动更新为官方金额。
-- 需要能创建阿里云 AccessKey；只持有模型 API Key 无法查询账单。
+- Balance covers **vouchers only** (`QueryCashCoupons`); usage reads daily bill deductions. Cash account balance, credit lines and other coupons (`DescribeCoupon`) are out of scope.
+- "Auto refresh" is Host caching plus page polling (60 s by default); it is not a push notification when the balance changes, and polling pauses while the page is hidden. Click Refresh for the latest value immediately.
+- "Used today" is a local estimate because the current day's official bill is not final yet. Past official bills can also settle late; yesterday may briefly show a local estimate before switching to the official amount.
+- An Alibaba Cloud AccessKey that can read billing data is required; a model API key alone cannot query bills.
 
-## 开发
+## Development
 
 ```bash
-npm install                      # 只安装构建用的 devDependencies（esbuild）
-npm run build                    # 把 src/client.jsx 编译为 lib/client.js
-node --test test/*.test.mjs     # BSS、官方账单、历史统计、Host 路由/退避/凭据原子写入测试
+npm install                      # installs esbuild, the only dev dependency
+npm run build                    # compile src/client.jsx into lib/client.js
+npm test                         # BSS, official bills, history, host routes/backoff/atomic credentials
 ```
 
-目录结构：`index.js` 是 Host 插件（凭据、签名请求、缓存、退避、历史记录与 owner-only 路由）；`lib/bss.mjs` 是签名与 BSS RPC 客户端；`lib/bills.mjs` 是官方每日账单查询与缓存；`lib/history.mjs` 是本地余额历史与 7 天汇总；`src/client.jsx` → `lib/client.js` 是浏览器端插槽组件。
+Layout: `index.js` is the Host plugin (credentials, signing, cache, backoff, history and owner-only routes); `lib/bss.mjs` signs and sends BSS RPC calls; `lib/bills.mjs` fetches and caches official daily bills; `lib/history.mjs` stores local snapshots and builds the 7-day summary; `src/client.jsx` compiles to `lib/client.js`, the browser slot component.
 
-## 许可
+## License
 
 [MIT](LICENSE)
