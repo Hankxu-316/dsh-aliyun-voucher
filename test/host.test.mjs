@@ -52,7 +52,7 @@ function setupHost(config = {}, homeDir) {
       async deleteRecord(key) { ops.push({ op: 'deleteRecord', key }); records.delete(key); },
     },
   };
-  apply(ctx, { refreshSeconds: 60, endpoint: 'https://business.aliyuncs.com', ...config });
+  apply(ctx, { refreshSeconds: 60, endpoint: 'https://business.aliyuncs.com', officialBills: false, ...config });
   return { ctx, routes, store, records, warnings, ops, home };
 }
 
@@ -406,6 +406,109 @@ test('history survives a plugin reload and is scoped to the AccessKey account', 
       other.records.set(RECORD_KEY, { kind: 'api-key', env: { [RECORD_ENV_ID]: 'LTAIotherKey999999', [RECORD_ENV_SECRET]: 'other-secret' } });
       const fresh = await invoke(other, { path: `${BASE}/balance` });
       assert.equal(fresh.json.history.todayUsed, 0);
+    });
+  } finally { stub.restore(); }
+});
+
+test('official daily bills supply yesterday usage and are cached; today stays a local estimate', async () => {
+  const host = setupHost({ officialBills: true });
+  const billDates = [];
+  let balanceCalls = 0;
+  const stub = stubFetch(async (url) => {
+    const params = new URL(url).searchParams;
+    const action = params.get('Action');
+    if (action === 'DescribeInstanceBill') {
+      const date = params.get('BillingDate');
+      billDates.push(date);
+      if (date === '2026-12-15') {
+        return jsonResponse(200, {
+          RequestId: 'bill-15', Success: true, Code: 'Success',
+          Data: { TotalCount: 2, Items: [
+            { ProductName: '大模型服务平台百炼', DeductedByCoupons: 4.92, DeductedByCashCoupons: 0.01 },
+            { ProductName: '大模型服务平台百炼', DeductedByCoupons: 0, DeductedByCashCoupons: 0 },
+          ] },
+        });
+      }
+      return jsonResponse(200, { RequestId: 'bill-empty', Success: true, Code: 'Success', Data: { TotalCount: 0, Items: [] } });
+    }
+    assert.equal(action, 'QueryCashCoupons');
+    balanceCalls += 1;
+    return jsonResponse(200, successfulPayload([{ ...SAMPLE_COUPON, Balance: balanceCalls === 1 ? '294.44' : '294.25' }]));
+  });
+  try {
+    await withFakeNow(new Date(2026, 11, 16, 1, 40, 0).getTime(), async (clock) => {
+      const saved = await invoke(host, { method: 'POST', path: `${BASE}/credentials`, body: { accessKeyId: ID, accessKeySecret: TEST_SECRET } });
+      assert.equal(saved.json.ok, true);
+      assert.equal(balanceCalls, 1);
+      assert.deepEqual([...billDates].sort(), ['2026-12-10', '2026-12-11', '2026-12-12', '2026-12-13', '2026-12-14', '2026-12-15']);
+      const history = saved.json.balance.history;
+      assert.equal(history.officialComplete, true);
+      assert.equal(history.todayUsed, 0);
+      assert.equal(history.weekUsed, 4.93);
+      assert.equal(history.maxDailyUsed, 4.93);
+      assert.deepEqual(history.daily.map(day => day.label), ['12-10', '12-11', '12-12', '12-13', '12-14', '12-15', '12-16']);
+      assert.deepEqual(history.daily.map(day => day.used), [0, 0, 0, 0, 0, 4.93, 0]);
+      assert.deepEqual(history.daily.map(day => day.source), ['bill', 'bill', 'bill', 'bill', 'bill', 'bill', 'local']);
+
+      // Two minutes later the balance drops by 0.19: today's local estimate
+      // increases while the cached official bills are not fetched again.
+      clock.advance(120000);
+      const later = await invoke(host, { path: `${BASE}/balance` });
+      assert.equal(balanceCalls, 2);
+      assert.equal(billDates.length, 6, 'all six past days were cached');
+      assert.equal(later.json.history.todayUsed, 0.19);
+      assert.equal(later.json.history.weekUsed, 5.12);
+      assert.equal(later.json.history.daily[5].used, 4.93);
+      assert.equal(later.json.history.daily[6].used, 0.19);
+
+      // Over an hour later only yesterday is re-checked for a possible late
+      // bill settlement; finalized earlier days stay cached.
+      clock.advance(3601000);
+      const nextHour = await invoke(host, { path: `${BASE}/balance` });
+      assert.equal(nextHour.json.ok, true);
+      assert.equal(balanceCalls, 3);
+      assert.deepEqual(billDates.slice(6), ['2026-12-15']);
+
+      const billFile = path.join(host.home, 'dsh-aliyun-voucher', 'bills.json');
+      const stored = fs.readFileSync(billFile, 'utf8');
+      assert.ok(!stored.includes(ID));
+      assert.ok(!stored.includes(TEST_SECRET));
+      const parsed = JSON.parse(stored);
+      assert.equal(parsed.days['2026-12-15'].deduction, 4.93);
+      assert.ok(!JSON.stringify(later.json).includes(TEST_SECRET));
+    });
+  } finally { stub.restore(); }
+});
+
+test('missing bill permission falls back to local estimates without failing the balance request', async () => {
+  const host = setupHost({ officialBills: true });
+  let billCalls = 0;
+  const stub = stubFetch(async (url) => {
+    const action = new URL(url).searchParams.get('Action');
+    if (action === 'DescribeInstanceBill') {
+      billCalls += 1;
+      return jsonResponse(403, { RequestId: 'bill-denied', Code: 'NotAuthorized', Message: 'no permission for DescribeInstanceBill' });
+    }
+    return jsonResponse(200, successfulPayload([SAMPLE_COUPON]));
+  });
+  try {
+    await withFakeNow(new Date(2026, 11, 16, 2, 0, 0).getTime(), async (clock) => {
+      const saved = await invoke(host, { method: 'POST', path: `${BASE}/credentials`, body: { accessKeyId: ID, accessKeySecret: TEST_SECRET } });
+      assert.equal(saved.json.ok, true);
+      assert.equal(billCalls, 6, 'one attempt per missing past day');
+      const history = saved.json.balance.history;
+      assert.equal(history.officialComplete, false);
+      assert.equal(history.daily[5].source, 'none');
+      assert.equal(history.daily[5].available, false);
+      assert.equal(history.daily[6].source, 'local');
+      assert.ok(host.warnings.some(line => line.includes('official daily bill query failed')));
+      assert.ok(!JSON.stringify(saved.json).includes(TEST_SECRET));
+
+      // Inside the bill retry cooldown no further bill calls are made.
+      clock.advance(70000);
+      const again = await invoke(host, { path: `${BASE}/balance` });
+      assert.equal(again.json.ok, true);
+      assert.equal(billCalls, 6);
     });
   } finally { stub.restore(); }
 });

@@ -101,7 +101,9 @@ test('a single fresh observation reports zero usage and a full seven-day series'
   assert.equal(summary.daily.length, 7);
   assert.ok(summary.daily.every(day => day.used === 0));
   state = emptyHistory();
-  assert.deepEqual(summarizeHistory(state, t), { todayUsed: 0, todayAdded: 0, weekUsed: 0, maxDailyUsed: 0, daily: [] });
+  assert.deepEqual(summarizeHistory(state, t), {
+    todayUsed: 0, todayAdded: 0, weekUsed: 0, maxDailyUsed: 0, officialComplete: false, daily: [],
+  });
 });
 
 test('day boundaries respect variable day lengths across a DST-style calendar', () => {
@@ -152,4 +154,58 @@ test('a same-day update is recorded and persisted after an atomic save', () => {
   const reloaded = loadHistory(file, 'account-a');
   assert.equal(reloaded.snapshots.length, 2);
   assert.equal(reloaded.snapshots[1].count, 2);
+});
+
+test('official daily bills replace local estimates for past days while today stays local', () => {
+  let state = emptyHistory();
+  state = recordSnapshot(state, { t: local(12, 16, 2), total: 294.44, count: 1 });
+  state = recordSnapshot(state, { t: local(12, 16, 10), total: 294.25, count: 1 });
+  const bills = {
+    '2026-12-10': 0, '2026-12-11': 0, '2026-12-12': 0,
+    '2026-12-13': 0, '2026-12-14': 0, '2026-12-15': 4.93,
+  };
+  const summary = summarizeHistory(state, local(12, 16, 10), bills);
+  assert.equal(summary.todayUsed, 0.19);
+  assert.equal(summary.weekUsed, 5.12, 'yesterday 4.93 from the bill plus today 0.19 locally observed');
+  assert.equal(summary.maxDailyUsed, 4.93);
+  assert.equal(summary.officialComplete, true);
+  assert.deepEqual(summary.daily.map(day => day.used), [0, 0, 0, 0, 0, 4.93, 0.19]);
+  assert.deepEqual(summary.daily.map(day => day.source), ['bill', 'bill', 'bill', 'bill', 'bill', 'bill', 'local']);
+  assert.deepEqual(summary.daily.map(day => day.available), [true, true, true, true, true, true, true]);
+  assert.equal(summary.daily[5].label, '12-15');
+  assert.equal(summary.daily[6].label, '12-16');
+});
+
+test('without official bill data, past days fall back to local snapshots and unknown days are not shown as zero', () => {
+  let state = emptyHistory();
+  state = recordSnapshot(state, { t: local(12, 15, 9), total: 280, count: 1 });
+  state = recordSnapshot(state, { t: local(12, 15, 18), total: 260, count: 1 });
+  state = recordSnapshot(state, { t: local(12, 16, 9), total: 250, count: 1 });
+  const partialBills = { '2026-12-15': 19.75 };
+  const withPartial = summarizeHistory(state, local(12, 16, 12), partialBills);
+  assert.equal(withPartial.officialComplete, false);
+  assert.equal(withPartial.daily[5].used, 19.75, 'official value wins when present');
+  assert.equal(withPartial.daily[5].source, 'bill');
+  assert.equal(withPartial.daily[4].source, 'none');
+  assert.equal(withPartial.daily[4].available, false);
+  assert.equal(withPartial.daily[4].used, 0);
+  assert.equal(withPartial.daily[6].source, 'local');
+
+  const fallback = summarizeHistory(state, local(12, 16, 12), {});
+  assert.equal(fallback.officialComplete, false);
+  assert.equal(fallback.daily[5].used, 20, 'local 280 -> 260 estimate');
+  assert.equal(fallback.daily[5].source, 'local');
+  assert.equal(fallback.daily[5].available, true);
+  assert.equal(fallback.daily[4].source, 'none');
+  assert.equal(fallback.daily[6].used, 10);
+  assert.equal(fallback.weekUsed, 30);
+});
+
+test('official bills alone can build a chart even before any local snapshot exists', () => {
+  const summary = summarizeHistory(emptyHistory(), local(12, 16, 1), { '2026-12-15': 4.93 });
+  assert.equal(summary.weekUsed, 4.93);
+  assert.equal(summary.todayUsed, 0);
+  assert.equal(summary.daily[5].source, 'bill');
+  assert.equal(summary.daily[6].source, 'none');
+  assert.equal(summary.daily[6].available, false);
 });

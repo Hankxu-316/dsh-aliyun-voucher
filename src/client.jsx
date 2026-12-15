@@ -44,24 +44,23 @@ const MESSAGES = {
     'voucher.noExpiry': '未提供到期时间',
     'voucher.face': '面值 {amount}',
     'voucher.scope': '适用：{scope}',
-    'trend.title': '近 7 天已用',
+    'trend.title': '每日已用（近 7 天）',
     'trend.todayUsed': '今日已用 {amount}',
     'trend.todayAdded': '今日新增 {amount}',
     'trend.weekUsed': '合计 {amount}',
+    'trend.weekUsedPartial': '已记录合计 {amount}',
     'trend.dayUsed': '已用 {amount}',
     'trend.aria': '近 7 天每日已用柱状图，合计 {week}',
+    'trend.sourceNote': '往期来自阿里云每日账单；今日为本地估算',
+    'trend.fallbackNote': '部分往期没有官方账单数据，显示本地估算或暂无数据',
+    'trend.sourceBill': '官方账单',
+    'trend.sourceLocal': '本地估算',
+    'trend.sourceNone': '暂无数据',
     'time.justNow': '刚刚',
     'time.secondsAgo': '{n} 秒前',
     'time.minutesAgo': '{n} 分钟前',
     'time.hoursAgo': '{n} 小时前',
     'time.daysAgo': '{n} 天前',
-    'weekday.0': '日',
-    'weekday.1': '一',
-    'weekday.2': '二',
-    'weekday.3': '三',
-    'weekday.4': '四',
-    'weekday.5': '五',
-    'weekday.6': '六',
     'error.notConfigured': '尚未配置阿里云 AccessKey。',
     'error.network': '无法连接阿里云，请检查网络后重试。',
     'error.invalidKey': 'AccessKey ID 无效或已停用。请检查 AccessKey，或重新生成一个。',
@@ -126,24 +125,23 @@ const MESSAGES = {
     'voucher.noExpiry': 'No expiry date provided',
     'voucher.face': 'Face value {amount}',
     'voucher.scope': 'Applies to: {scope}',
-    'trend.title': 'Used in last 7 days',
+    'trend.title': 'Daily usage (last 7 days)',
     'trend.todayUsed': 'Used today {amount}',
     'trend.todayAdded': 'Added today {amount}',
     'trend.weekUsed': 'Total {amount}',
+    'trend.weekUsedPartial': 'Recorded total {amount}',
     'trend.dayUsed': 'Used {amount}',
     'trend.aria': 'Bar chart of daily usage over the last 7 days, total {week}',
+    'trend.sourceNote': 'Past days come from Alibaba Cloud daily bills; today is a local estimate',
+    'trend.fallbackNote': 'Some past days have no official bill data; showing local estimates or no data',
+    'trend.sourceBill': 'official bill',
+    'trend.sourceLocal': 'local estimate',
+    'trend.sourceNone': 'no data',
     'time.justNow': 'just now',
     'time.secondsAgo': '{n}s ago',
     'time.minutesAgo': '{n}m ago',
     'time.hoursAgo': '{n}h ago',
     'time.daysAgo': '{n}d ago',
-    'weekday.0': 'Sun',
-    'weekday.1': 'Mon',
-    'weekday.2': 'Tue',
-    'weekday.3': 'Wed',
-    'weekday.4': 'Thu',
-    'weekday.5': 'Fri',
-    'weekday.6': 'Sat',
     'error.notConfigured': 'No Alibaba Cloud AccessKey is configured yet.',
     'error.network': 'Could not reach Alibaba Cloud. Check the network and try again.',
     'error.invalidKey': 'The AccessKey ID is invalid or inactive. Check it or create a new AccessKey.',
@@ -207,13 +205,17 @@ const CSS = `
 .dsav-trend{margin:0 0 10px;padding:10px 12px 8px;border-radius:12px;border:1px solid var(--dsw-alias-border-l1);background:var(--dsw-alias-bg-layer-1)}
 .dsav-trend-head{display:flex;align-items:baseline;justify-content:space-between;gap:10px;margin-bottom:4px;font-size:12px;color:var(--dsw-alias-label-secondary)}
 .dsav-trend-total{color:var(--dsw-alias-label-primary);font-weight:600;font-variant-numeric:tabular-nums}
-.dsav-bars{display:flex;align-items:flex-end;gap:6px}
-.dsav-bar-col{display:flex;flex-direction:column;align-items:center;gap:3px;flex:1;min-width:0}
-.dsav-bar-track{display:flex;align-items:flex-end;justify-content:center;width:100%;max-width:22px;height:32px}
+.dsav-bars{display:flex;align-items:flex-end;gap:4px}
+.dsav-bar-col{display:flex;flex-direction:column;align-items:center;gap:2px;flex:1;min-width:0}
+.dsav-bar-value{font-size:10.5px;line-height:1.25;color:var(--dsw-alias-label-secondary);font-variant-numeric:tabular-nums;white-space:nowrap;max-width:100%;overflow:hidden;text-overflow:ellipsis}
+.dsav-bar-col-today .dsav-bar-value{color:var(--dsw-alias-label-primary);font-weight:650}
+.dsav-bar-track{display:flex;align-items:flex-end;justify-content:center;width:100%;max-width:22px;height:30px}
 .dsav-bar-fill{width:100%;border-radius:3px 3px 1px 1px;background:color-mix(in srgb,var(--dsw-alias-brand-primary) 38%,transparent)}
+.dsav-bar-fill-none{background:transparent;border-top:1px dashed var(--dsw-alias-border-l2);border-radius:0}
 .dsav-bar-col-today .dsav-bar-fill{background:var(--dsw-alias-brand-primary)}
-.dsav-bar-label{font-size:11px;line-height:1.25;color:var(--dsw-alias-label-secondary)}
+.dsav-bar-label{font-size:11px;line-height:1.25;color:var(--dsw-alias-label-secondary);font-variant-numeric:tabular-nums;white-space:nowrap}
 .dsav-bar-col-today .dsav-bar-label{color:var(--dsw-alias-label-primary);font-weight:650}
+.dsav-trend-note{margin-top:5px;font-size:11.5px;line-height:1.4;color:var(--dsw-alias-label-secondary)}
 .dsav-list{display:flex;flex-direction:column;gap:6px;max-height:224px;overflow:auto;margin:0 -2px;padding:0 2px}
 .dsav-voucher{display:flex;align-items:flex-start;gap:10px;padding:8px 10px;border-radius:10px;border:1px solid var(--dsw-alias-border-l1);background:var(--dsw-alias-bg-layer-1)}
 .dsav-voucher-main{flex:1;min-width:0}
@@ -269,9 +271,19 @@ function formatDate(value) {
   return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`;
 }
 
+/** Compact amount for bar labels: ¥4.93, ¥0, ¥12.5. */
+function compactAmount(value) {
+  const number = Number(value);
+  if (!Number.isFinite(number)) return '—';
+  const sign = number < 0 ? '-' : '';
+  const [whole, fraction] = Math.abs(number).toFixed(2).split('.');
+  const trimmed = fraction.replace(/0+$/, '');
+  return `${sign}¥${whole.replace(/\B(?=(\d{3})+(?!\d))/g, ',')}${trimmed ? '.' + trimmed : ''}`;
+}
+
 const DAY_MS = 86400000;
 const EXPIRY_SOON_DAYS = 7;
-const BAR_TRACK_HEIGHT = 32;
+const BAR_TRACK_HEIGHT = 30;
 
 function parseTimeMs(value) {
   if (typeof value === 'number') return Number.isFinite(value) ? value : null;
@@ -765,6 +777,7 @@ function VoucherBalance({ t, useDocumentPortal }) {
   } else {
     const stale = Boolean(balance.stale || failure);
     const history = balance.history && Array.isArray(balance.history.daily) ? balance.history : null;
+    const officialPastMissing = history ? history.daily.slice(0, -1).some(day => day.source !== 'bill') : false;
     const relativeText = formatRelative(t, balance.fetchedAt, now);
     const retrySource = failure || balance;
     const retryAtMs = parseTimeMs(retrySource?.retryAt);
@@ -799,20 +812,30 @@ function VoucherBalance({ t, useDocumentPortal }) {
           <div className="dsav-trend">
             <div className="dsav-trend-head">
               <span>{t('trend.title')}</span>
-              <span className="dsav-trend-total">{t('trend.weekUsed', { amount: money(history.weekUsed) })}</span>
+              <span className="dsav-trend-total">
+                {t(officialPastMissing ? 'trend.weekUsedPartial' : 'trend.weekUsed', { amount: money(history.weekUsed) })}
+              </span>
             </div>
             <div className="dsav-bars" role="img" aria-label={t('trend.aria', { week: money(history.weekUsed) })}>
               {history.daily.map((day) => {
                 const ratio = history.maxDailyUsed > 0 ? Math.max(0, Math.min(1, Number(day.used) / history.maxDailyUsed)) : 0;
                 const height = ratio > 0 ? Math.max(3, Math.round(BAR_TRACK_HEIGHT * ratio)) : 2;
+                const sourceText = day.source === 'bill' ? t('trend.sourceBill') : day.source === 'local' ? t('trend.sourceLocal') : t('trend.sourceNone');
+                const barTitle = day.available
+                  ? `${day.label} · ${t('trend.dayUsed', { amount: money(day.used) })} · ${sourceText}`
+                  : `${day.label} · ${sourceText}`;
                 return (
-                  <div className={`dsav-bar-col${day.isToday ? ' dsav-bar-col-today' : ''}`} key={day.date} title={`${day.label} · ${t('trend.dayUsed', { amount: money(day.used) })}`}>
-                    <div className="dsav-bar-track"><div className="dsav-bar-fill" style={{ height: `${height}px` }} /></div>
-                    <span className="dsav-bar-label">{t(`weekday.${day.weekday}`)}</span>
+                  <div className={`dsav-bar-col${day.isToday ? ' dsav-bar-col-today' : ''}`} key={day.date} title={barTitle}>
+                    <span className="dsav-bar-value">{day.available ? compactAmount(day.used) : '—'}</span>
+                    <div className="dsav-bar-track">
+                      <div className={`dsav-bar-fill${day.available ? '' : ' dsav-bar-fill-none'}`} style={{ height: `${height}px` }} />
+                    </div>
+                    <span className="dsav-bar-label">{day.label}</span>
                   </div>
                 );
               })}
             </div>
+            <div className="dsav-trend-note">{officialPastMissing ? t('trend.fallbackNote') : t('trend.sourceNote')}</div>
           </div>
         ) : null}
         {failure && !balance.stale ? <div className="dsav-error" role="alert">{friendlyError(t, failure)}</div> : null}

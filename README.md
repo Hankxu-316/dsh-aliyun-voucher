@@ -17,8 +17,8 @@ git clone https://github.com/Hankxu-316/dsh-aliyun-voucher.git
 - 输入框下方的小胶囊：`阿里云代金券 · 剩余 ¥xxx.xx`，默认每 60 秒刷新一次，切回窗口时也会刷新；余额变少后无需打开控制台即可看到。
 - 点击胶囊打开明细弹窗：
   - 可用代金券总额与张数；
-  - **今日已用**金额（有新增时显示「今日新增」）；
-  - **近 7 天已用**柱状图：每天一根柱，今天高亮；
+  - **今日已用**金额（本地实时估算，有新增时显示「今日新增」）；
+  - **每日已用（近 7 天）**柱状图：横轴是日期（如 `12-15`），每根柱上方直接标出当天金额，今天高亮；往期来自阿里云官方每日账单，今日为本地估算；
   - **7 天内到期提醒**：胶囊上显示「即将到期」，弹窗里有汇总提示，每张即将到期的券带「N 天后到期」标签；
   - 每张可用代金券的描述、剩余余额、面值（与余额不同时显示）、到期日、适用产品；
   - 相对更新时间（如「2 分钟前」）与下次刷新倒计时，以及手动「刷新」按钮。
@@ -44,12 +44,15 @@ git clone https://github.com/Hankxu-316/dsh-aliyun-voucher.git
 - Host 端的余额与凭据路由要求已认证的本机 owner 身份；跨站页面或其他访问者拿不到这些接口。
 - 在弹窗的「AccessKey 设置」里可以「清除已保存的凭据」。
 
-### 余额历史（估算已用）
+### 余额历史与每日已用
 
-- 每次成功向阿里云查询后，插件会把 `{时间, 可用余额, 可用张数}` 记录到 `$DSH_HOME/dsh-aliyun-voucher/history.json`（如果设置了 `DSH_HOME` 环境变量则位于其下）。记录只增删在数值变化或进入新的一天时，保留最近 16 天。
-- 该文件**只包含金额、张数、时间戳和一个由 AccessKey ID 单向派生的账号标识**，不包含 AccessKey ID、Secret 或其他凭据。
-- 「今日已用」是今天零点余额与本日最新余额之差（没有零点前的记录时，从今天首次查询到的余额起算）；「近 7 天已用」按同样方式逐日统计。它们是根据插件观测到的余额变化做的估算，**不是阿里云官方账单**：插件未运行、电脑休眠或查询失败期间的消耗不会被计入；当天新发放或到期的代金券可能让「已用」偏低或显示为「新增」。
-- 换用另一个阿里云账号的 AccessKey 时会自动按账号隔离，不会混用历史；删除该文件只会清空本地走势记录。
+- **往期（昨天及之前 6 天）来自阿里云账单**：插件调用 BSS OpenAPI `DescribeInstanceBill`（`Granularity=DAILY`），按天汇总 `DeductedByCoupons` 与 `DeductedByCashCoupons` 的抵扣金额。实测这个学生代金券在百炼账单里记在 `DeductedByCoupons`（优惠券抵扣）下，所以不能只看 `DeductedByCashCoupons`。往期金额缓存到 `$DSH_HOME/dsh-aliyun-voucher/bills.json`：已出账的旧日期只查询一次，昨天每小时最多重新核对一次；某天查询失败时 5 分钟内不重试，余额功能不受影响。
+- **今日为本地实时估算**：每次成功查询余额后，插件把 `{时间, 可用余额, 可用张数}` 记录到 `$DSH_HOME/dsh-aliyun-voucher/history.json`。记录只增删在数值变化或进入新的一天时，保留最近 16 天。
+- 「今日已用」是今天零点余额与本日最新余额之差（没有零点前的记录时，从今天首次查询到的余额起算）。插件未运行、电脑休眠或查询失败期间的消耗不会被计入；当天新发放或到期的代金券可能让「已用」偏低或显示为「新增」。
+- 如果账号没有账单查询权限，或当日账单尚未出账，往期对应日期会回退到本地记录估算并标记「本地估算」；连本地记录也没有的日期标记为「暂无数据」（柱子上显示 `—`），不会当成 0。此时标题旁的合计显示为「已记录合计」，下方也会说明数据来源。使用 `AliyunBSSReadOnlyAccess` 的 RAM 用户已实测可以读取每日账单；若用自定义最小权限策略，需要同时允许余额/代金券查询和 `DescribeInstanceBill` 账单查询。
+- `history.json` 与 `bills.json` **只包含金额、张数、时间戳和一个由 AccessKey ID 单向派生的账号标识**，不包含 AccessKey ID、Secret 或其他凭据。换用另一个阿里云账号时会按账号隔离。
+
+删除这两个文件只会清空本地走势记录，不影响余额查询和凭据。
 
 ## 出错时
 
@@ -73,6 +76,7 @@ git clone https://github.com/Hankxu-316/dsh-aliyun-voucher.git
 |---|---|---|
 | `refreshSeconds` | `60` | 余额缓存 / 自动刷新间隔，15–3600 秒。缓存命中时不会重复请求阿里云；手动「刷新」强制重新查询（10 秒冷却）；失败退避以此为基数 |
 | `endpoint` | `https://business.aliyuncs.com` | 阿里云 BSS OpenAPI 端点，必须为 HTTPS。中国内地默认账号无需修改 |
+| `officialBills` | `true` | 是否查询 `DescribeInstanceBill` 官方每日账单来显示往期真实已用。设为 `false` 后只使用本地余额快照估算 |
 
 在 `cordis.patch.yml` 中覆盖的例子：
 
@@ -84,8 +88,9 @@ git clone https://github.com/Hankxu-316/dsh-aliyun-voucher.git
 
 ## 局限
 
-- 只查询「代金券」（`QueryCashCoupons`）。账户现金余额、信用额度、优惠券（`DescribeCoupon`）不在本插件范围内。
-- 「自动刷新」是 Host 缓存 + 页面定时轮询（默认 60 秒），不是余额一变化就立即推送；页面隐藏时暂停轮询。想立刻看到最新值可点弹窗里的「刷新」。
+- 余额只查询「代金券」（`QueryCashCoupons`），用量读取每日账单抵扣金额；账户现金余额、信用额度、其他优惠券（`DescribeCoupon`）不在本插件范围内。
+- 余额自动刷新是 Host 缓存 + 页面定时轮询（默认 60 秒），不是余额一变化就立即推送；页面隐藏时暂停轮询。想立刻看到最新值可点弹窗里的「刷新」。
+- 「今日已用」是本地估算；阿里云当日账单尚未最终出账，所以今日不取自官方账单。官方往期账单也可能在次日才完成结算，这时昨天的数字会先显示本地估算，之后自动更新为官方金额。
 - 需要能创建阿里云 AccessKey；只持有模型 API Key 无法查询账单。
 
 ## 开发
@@ -93,10 +98,10 @@ git clone https://github.com/Hankxu-316/dsh-aliyun-voucher.git
 ```bash
 npm install                      # 只安装构建用的 devDependencies（esbuild）
 npm run build                    # 把 src/client.jsx 编译为 lib/client.js
-node --test test/*.test.mjs     # BSS、历史统计、Host 路由/退避/凭据原子写入测试
+node --test test/*.test.mjs     # BSS、官方账单、历史统计、Host 路由/退避/凭据原子写入测试
 ```
 
-目录结构：`index.js` 是 Host 插件（凭据、签名请求、缓存、退避、历史记录与 owner-only 路由）；`lib/bss.mjs` 是纯函数加 fetch 的阿里云 RPC 客户端；`lib/history.mjs` 是本地余额历史的记录与统计；`src/client.jsx` → `lib/client.js` 是浏览器端插槽组件。
+目录结构：`index.js` 是 Host 插件（凭据、签名请求、缓存、退避、历史记录与 owner-only 路由）；`lib/bss.mjs` 是签名与 BSS RPC 客户端；`lib/bills.mjs` 是官方每日账单查询与缓存；`lib/history.mjs` 是本地余额历史与 7 天汇总；`src/client.jsx` → `lib/client.js` 是浏览器端插槽组件。
 
 ## 许可
 

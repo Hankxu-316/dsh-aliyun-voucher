@@ -10,6 +10,10 @@ import os from 'node:os';
 import path from 'node:path';
 import { BssError, DEFAULT_ENDPOINT, queryCashCoupons } from './lib/bss.mjs';
 import { emptyHistory, loadHistory, recordSnapshot, saveHistory, summarizeHistory } from './lib/history.mjs';
+import {
+  YESTERDAY_REFRESH_MS, billDeductionMap, loadBillCache,
+  pastDateKeys, pruneBillCache, queryDailyVoucherDeduction, saveBillCache,
+} from './lib/bills.mjs';
 
 export const name = 'dsh-aliyun-voucher';
 export const inject = ['webServer', 'credentials'];
@@ -26,6 +30,8 @@ const ACCESS_KEY_SECRET_REF = 'DSH_ALIYUN_VOUCHER_ACCESS_KEY_SECRET';
 const MAX_BODY_BYTES = 16384;
 /** Manual "refresh" clicks are coalesced within this window. */
 const FORCE_MIN_INTERVAL_MS = 10000;
+/** Retry official bill queries after a failure (network, permission, throttle). */
+const BILL_RETRY_MS = 5 * 60 * 1000;
 
 function sendJson(res, status, payload) {
   const body = JSON.stringify(payload);
@@ -124,9 +130,9 @@ export function retryDelayMs(baseSeconds, attempts) {
   return Math.max(base, Math.min(300000, base * factor));
 }
 
-function defaultHistoryFile() {
+function defaultDataDir() {
   const home = process.env.DSH_HOME || path.join(os.homedir(), '.dsh');
-  return path.join(path.resolve(home), 'dsh-aliyun-voucher', 'history.json');
+  return path.join(path.resolve(home), 'dsh-aliyun-voucher');
 }
 
 function parseCredentialRecord(record) {
@@ -149,7 +155,12 @@ export function apply(ctx, config) {
   } catch {
     // Invalid endpoint falls back to the China-region default.
   }
-  const historyFile = defaultHistoryFile();
+  // Official daily bills give past days' real usage; disabling falls back to
+  // local balance snapshots only.
+  const officialBillsEnabled = config?.officialBills !== false;
+  const dataDir = defaultDataDir();
+  const historyFile = path.join(dataDir, 'history.json');
+  const billFile = path.join(dataDir, 'bills.json');
 
   let cache = null; // { fingerprint, at, payload }
   let inflight = null; // { fingerprint, promise }
@@ -157,6 +168,9 @@ export function apply(ctx, config) {
   let lastForceAt = 0;
   let historyState = null;
   let historyAccount = null;
+  let billState = null;
+  let billAccount = null;
+  let billRetryAt = 0;
 
   function warn(message) {
     try { ctx.logger?.warn?.(`[dsh-aliyun-voucher] ${message}`); } catch { /* logging is best effort */ }
@@ -185,7 +199,7 @@ export function apply(ctx, config) {
     }
   }
 
-  function recordHistory(accessKeyId, result, at) {
+  function recordHistorySnapshot(accessKeyId, result, at) {
     const account = accountTagOf(accessKeyId);
     try {
       if (historyState === null || historyAccount !== account) {
@@ -205,7 +219,89 @@ export function apply(ctx, config) {
     } catch (error) {
       warn(`history update failed: ${error instanceof Error ? error.message : String(error)}`);
     }
-    return summarizeHistory(historyState ?? emptyHistory(), at);
+  }
+
+  function officialBillMap(accessKeyId) {
+    if (!officialBillsEnabled || billState === null || billAccount !== accountTagOf(accessKeyId)) return {};
+    return billDeductionMap(billState);
+  }
+
+  /**
+   * Backfill/refresh official daily voucher deductions for the previous six
+   * local days. Finalized days are fetched once and cached; yesterday is
+   * re-checked at most hourly. Failures never fail the balance response: the
+   * summary then falls back to local snapshots for those days.
+   */
+  async function refreshOfficialBills(creds, accessKeyId, nowMs) {
+    if (!officialBillsEnabled) return;
+    const account = accountTagOf(accessKeyId);
+    try {
+      if (billState === null || billAccount !== account) {
+        billState = loadBillCache(billFile, account);
+        billAccount = account;
+        billRetryAt = 0;
+      }
+      const wallNow = Date.now();
+      if (wallNow < billRetryAt) return;
+      const dates = pastDateKeys(nowMs, 6);
+      const missing = [];
+      for (const date of dates) {
+        const entry = billState.days[date];
+        const valid = entry !== null && entry !== undefined
+          && Number.isFinite(entry.deduction) && Number.isFinite(entry.fetchedAt);
+        const isYesterday = date === dates[dates.length - 1];
+        const freshEnough = valid && (!isYesterday || wallNow - entry.fetchedAt < YESTERDAY_REFRESH_MS);
+        if (!freshEnough) missing.push(date);
+      }
+      if (missing.length === 0) return;
+      const settled = await Promise.allSettled(missing.map(async (date) => ({
+        date,
+        deduction: await queryDailyVoucherDeduction({
+          accessKeyId: creds.accessKeyId,
+          accessKeySecret: creds.accessKeySecret,
+          date,
+          endpoint,
+          timeoutMs: 12000,
+        }),
+      })));
+      let changed = false;
+      let firstError = null;
+      for (const outcome of settled) {
+        if (outcome.status === 'fulfilled') {
+          if (billAccount === account) {
+            billState.days[outcome.value.date] = {
+              deduction: outcome.value.deduction,
+              fetchedAt: Date.now(),
+            };
+            changed = true;
+          }
+        } else if (firstError === null) {
+          firstError = outcome.reason;
+        }
+      }
+      if (changed && billAccount === account) {
+        billState = pruneBillCache(billState, nowMs);
+        try {
+          saveBillCache(billFile, account, billState);
+        } catch (error) {
+          warn(`bill cache could not be saved: ${error instanceof Error ? error.message : String(error)}`);
+        }
+      }
+      if (firstError !== null) {
+        billRetryAt = Date.now() + BILL_RETRY_MS;
+        warn(`official daily bill query failed (will use local estimates for now): ${firstError instanceof Error ? firstError.message : String(firstError)}`);
+      } else {
+        billRetryAt = 0;
+      }
+    } catch (error) {
+      billRetryAt = Date.now() + BILL_RETRY_MS;
+      warn(`official daily bill refresh failed: ${error instanceof Error ? error.message : String(error)}`);
+    }
+  }
+
+  async function buildHistorySummary(creds, accessKeyId, at) {
+    await refreshOfficialBills(creds, accessKeyId, at);
+    return summarizeHistory(historyState ?? emptyHistory(), at, officialBillMap(accessKeyId));
   }
 
   function successPayload(result, masked, history, at) {
@@ -294,9 +390,10 @@ export function apply(ctx, config) {
         });
         const at = Date.now();
         failure = null;
-        const history = recordHistory(creds.accessKeyId, result, at);
+        recordHistorySnapshot(creds.accessKeyId, result, at);
+        const history = await buildHistorySummary(creds, creds.accessKeyId, at);
         const payload = successPayload(result, masked, history, at);
-        cache = { fingerprint, at, payload };
+        cache = { fingerprint, at: Date.now(), payload };
         return payload;
       } catch (error) {
         const clientError = toClientError(error);
@@ -364,9 +461,10 @@ export function apply(ctx, config) {
     failure = null;
     lastForceAt = at;
     const fingerprint = fingerprintOf(accessKeyId, accessKeySecret);
-    const history = recordHistory(accessKeyId, result, at);
+    recordHistorySnapshot(accessKeyId, result, at);
+    const history = await buildHistorySummary({ accessKeyId, accessKeySecret }, accessKeyId, at);
     const payload = successPayload(result, maskAccessKeyId(accessKeyId), history, at);
-    cache = { fingerprint, at, payload };
+    cache = { fingerprint, at: Date.now(), payload };
     sendJson(res, 200, { ok: true, balance: payload });
   }
 

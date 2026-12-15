@@ -1,6 +1,6 @@
 {
   "name": "dsh-aliyun-voucher",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "Shows the remaining balance of Alibaba Cloud vouchers (代金券) below the DSH composer, with per-voucher expiry details and in-app AccessKey setup.",
   "license": "MIT",
   "author": "Hankxu-316",
