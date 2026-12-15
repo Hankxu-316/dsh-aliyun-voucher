@@ -1,0 +1,66 @@
+{
+  "name": "dsh-aliyun-voucher",
+  "version": "0.1.0",
+  "description": "Shows the remaining balance of Alibaba Cloud vouchers (代金券) below the DSH composer, with per-voucher expiry details and in-app AccessKey setup.",
+  "license": "MIT",
+  "author": "Hankxu-316",
+  "homepage": "https://github.com/Hankxu-316/dsh-aliyun-voucher#readme",
+  "bugs": {
+    "url": "https://github.com/Hankxu-316/dsh-aliyun-voucher/issues"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/Hankxu-316/dsh-aliyun-voucher.git"
+  },
+  "keywords": [
+    "dsh-plugin",
+    "dsh",
+    "deepseek-harness",
+    "aliyun",
+    "alibaba-cloud",
+    "voucher",
+    "balance",
+    "widget"
+  ],
+  "type": "module",
+  "main": "./index.js",
+  "exports": {
+    ".": "./index.js",
+    "./client": "./lib/client.js",
+    "./locale/*.json": "./locale/*.json",
+    "./icon": "./icon.svg",
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "index.js",
+    "lib",
+    "locale/*.json",
+    "icon.svg",
+    "cordis.patch.yml",
+    "README.md",
+    "LICENSE"
+  ],
+  "engines": {
+    "dsh": "^0.3.0-rc.2"
+  },
+  "scripts": {
+    "build": "node scripts/build-client.mjs",
+    "test": "node --test test/*.test.mjs"
+  },
+  "devDependencies": {
+    "esbuild": "^0.25.12"
+  },
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    },
+    "client": {
+      "platform": "web",
+      "immediately": true,
+      "inject": [
+        "@deepseek-ai/dsh-client-ui-conversation",
+        "@deepseek-ai/dsh-client-locale"
+      ]
+    }
+  }
+}

@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "Alibaba Cloud voucher balance",
+    "description": "Shows the remaining total of your Alibaba Cloud vouchers below the message composer. Click the amount to see each voucher's balance, face value and expiry, or to configure the AccessKey used for queries. The Host calls Alibaba Cloud BSS OpenAPI QueryCashCoupons; the AccessKey is kept in DSH's local credential store and its secret never reaches the page. Requires an AccessKey with read-only billing permissions such as AliyunBSSReadOnlyAccess."
+  }
+}

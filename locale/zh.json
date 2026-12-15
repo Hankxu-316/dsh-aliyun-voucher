@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "阿里云代金券余额",
+    "description": "在消息输入框下方实时显示阿里云代金券的剩余总额。点击金额可以查看每张代金券的余额、面值与到期时间，也可以直接在弹窗里配置查询用的 AccessKey。插件由 Host 端调用阿里云 BSS OpenAPI 的 QueryCashCoupons，AccessKey 保存在 DSH 本地凭据存储中，Secret 不会发送到页面。需要一个具备费用中心只读权限的 AccessKey（如 AliyunBSSReadOnlyAccess）。"
+  }
+}
