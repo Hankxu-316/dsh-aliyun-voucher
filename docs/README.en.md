@@ -6,7 +6,7 @@
 
 ## Install
 
-Requires DSH `^0.3.0-rc.2`; verified on DSH `0.3.0-rc.4` Desktop.
+Requires DSH `^0.3.0-rc.2` or `^0.4.0-rc.1`; verified on DSH `0.4.0-rc.1` Desktop.
 
 - **npm:** install the package `dsh-aliyun-voucher` from your DSH plugin manager (**Plugins → Add plugin**).
 - **From source:**

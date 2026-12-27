@@ -6,7 +6,7 @@
 
 ## 安装
 
-需要 DeepSeek Harness（DSH）`^0.3.0-rc.2`，已在 `0.3.0-rc.4` 桌面版实测。
+需要 DeepSeek Harness（DSH）`^0.3.0-rc.2` 或 `^0.4.0-rc.1`，已在 `0.4.0-rc.1` 桌面版实测。
 
 ```bash
 git clone https://github.com/Hankxu-316/dsh-aliyun-voucher.git

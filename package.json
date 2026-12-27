@@ -1,6 +1,6 @@
 {
   "name": "dsh-aliyun-voucher",
-  "version": "0.3.3",
+  "version": "0.4.0",
   "description": "在 DSH 输入框下方显示阿里云代金券余额，含官方每日账单 7 天用量图、到期提醒和应用内 AccessKey 设置。",
   "license": "MIT",
   "author": "Hankxu-316",
@@ -43,7 +43,7 @@
     "LICENSE"
   ],
   "engines": {
-    "dsh": "^0.3.0-rc.2"
+    "dsh": "^0.3.0-rc.2 || ^0.4.0-rc.1"
   },
   "scripts": {
     "build": "node scripts/build-client.mjs",
